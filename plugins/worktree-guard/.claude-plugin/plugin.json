@@ -1,6 +1,6 @@
 {
     "name": "worktree-guard",
-    "description": "Hooks that keep edits out of a repository's main checkout: a PreToolUse ask-prompt on Edit/Write/NotebookEdit (deny on Codex apply_patch) targeting a main checkout, plus a SessionStart rule telling Claude to work in a git worktree.",
+    "description": "Hooks that keep edits out of a repository's main checkout (ask on Edit/Write/NotebookEdit, deny on Codex apply_patch), keep Bash git worktree add inside a configured location, and tell the agent at session start to work in a git worktree.",
     "author": {
         "name": "cjthompson"
     },

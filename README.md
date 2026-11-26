@@ -31,7 +31,7 @@ This repository has host-specific plugin catalogs. Add the Codex catalog from th
 | **python-scripting** | One-off Python helpers, practical typing, standalone-file quality checks, and standard-library macOS automation |
 | **python-development** | Deep Python standards, testing, repository tooling and quality checks, concurrency, the full typing specification, and focused type tightening |
 | **typescript-development** | Deep TypeScript standards, testing, project tooling, modules and packaging, focused official references, and low-churn type tightening |
-| **worktree-guard** | Asks before any `Edit`/`Write`/`NotebookEdit` that targets a repository's main checkout (Codex: blocks the `apply_patch`), and tells the agent at session start to work in a git worktree |
+| **worktree-guard** | Asks before any `Edit`/`Write`/`NotebookEdit` that targets a repository's main checkout (Codex: blocks the `apply_patch`), keeps Bash `git worktree add` inside a configured location, and tells the agent at session start to work in a git worktree |
 
 ## Installer
 
@@ -172,12 +172,34 @@ Stats are off until enabled. Run `/command-watchdog:enable-stats`, or `/command-
 
 ### worktree-guard
 
-Keeps agent file edits out of a repository's **main checkout** so parallel sessions and agents don't tangle uncommitted work. Supports Claude Code and Codex from one `hooks/hooks.json`. Two hooks:
+Keeps agent file edits out of a repository's **main checkout** so parallel sessions and agents don't tangle uncommitted work. Claude Code loads `hooks/hooks.json`; Codex loads `hooks/codex-hooks.json`, which holds the same hooks without the Claude-only `if` filter. Hooks:
 
 - **`PreToolUse`** on `Edit|Write|NotebookEdit|apply_patch` — resolves the repository containing each *edited file* (not the session's working directory). A file is gated when it is in a main checkout (the working tree whose git dir equals the common dir). Files in a linked worktree, outside any repository, or in a bare repository pass silently. Any internal error fails open.
   - **Claude Code** — returns `permissionDecision: "ask"`, so you approve or reject the edit. Approving is the per-edit bypass.
   - **Codex** — returns `permissionDecision: "deny"`. Codex parses `"ask"` but does not support it yet (it logs a hook failure and lets the edit through), so blocking is the only effective gate. Every path in the patch's `*** Add File:`, `*** Update File:`, `*** Delete File:`, and `*** Move to:` headers is checked.
+- **`PreToolUse` on `Bash`** — active only when a worktree location is configured (see below). Checks direct `git [-C dir] worktree add <path>` commands, including ones chained with `&&`, `;` or newlines, and asks when the path falls outside the configured location. Claude Code runs this hook only for `git` commands, through the `if: "Bash(git *)"` filter. Codex has no such filter, so the script exits early for other commands, and a mismatched `git worktree add` is denied. Parsing is best-effort: `bash -c` strings inside a command, `eval`, shell variables, and `cd` to a non-literal directory are not checked, and a command the parser can't read is allowed.
 - **`SessionStart`** — injects `hooks/worktree-rule.md` as context: work in a worktree, treat the prompt or denial as the cue to create one, and honor user bypass phrases such as "edit main directly".
+
+**Worktree location.** Choose where `git worktree add` puts worktrees with the first of these that is valid:
+
+1. The `WORKTREE_GUARD_LOCATION` environment variable.
+2. `.claude/worktree-guard.json` in the repository, as `{"location": "{project-root}/.worktrees/{branch}"}`. The current worktree is checked first, then the main checkout.
+3. `config.json` in the worktree-guard data directory. `$WORKTREE_GUARD_HOME` overrides the directory. Otherwise it is the platform data directory, the same base that command-watchdog uses.
+
+With nothing set, the rule keeps the default `../{branch}`, which is advertised but not enforced.
+
+Placeholders:
+
+| Placeholder | Value |
+|---|---|
+| `{project-root}` | The main checkout |
+| `{repo}` | Name of the main checkout |
+| `{branch}` | Branch name, as given (`feat/login` stays nested) |
+| `{branch-slug}` | Branch name with `/` replaced by `-` |
+| `{date}` | Local date, `YYYY-MM-DD` |
+| `{session-id}` | Session id from the hook payload |
+
+A template must contain `{branch}` or `{branch-slug}`. `~` expands, and a relative template resolves against `{project-root}`. An invalid value is skipped and the next source is tried; the SessionStart context notes why. With a location configured, the rule shows the command as `git worktree add -b <branch> <path>`. For a branch that already exists, use `git worktree add <path> <branch>`. If the location is inside the repository (for example `.worktrees/`), add it to `.gitignore`.
 
 To disable the guard for a whole session — the only bypass in Codex — launch `claude` or `codex` with `WORKTREE_GUARD_DISABLE=1`. Shell-based writes (`sed -i`, redirects) are not intercepted.
 
