@@ -5,7 +5,7 @@
   },
   "metadata": {
     "description": "Skills for task management, multi-agent orchestration, sub-agent profiles, output styles, hooks, and language-specific coding guidance.",
-    "version": "1.0.4"
+    "version": "1.0.5"
   },
   "plugins": [
     {
@@ -123,7 +123,7 @@
       "name": "worktree-guard",
       "source": "./plugins/worktree-guard",
       "description": "Hooks that keep edits out of a repository's main checkout (ask on Edit/Write/NotebookEdit, deny on Codex apply_patch), keep Bash git worktree add inside a configured location, and tell the agent at session start to work in a git worktree.",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "keywords": ["hooks", "git", "worktree", "safety", "parallel-agents"],
       "category": "development"
     }

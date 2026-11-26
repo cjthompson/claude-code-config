@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.0.100 - 2026-11-26
+
+### Features
+- **worktree-guard**: configurable worktree location. Set it with `WORKTREE_GUARD_LOCATION`, `.claude/worktree-guard.json`, or the user config file (`WORKTREE_GUARD_HOME` overrides its directory). Templates support `{project-root}`, `{repo}`, `{branch}`, `{branch-slug}`, `{date}`, and `{session-id}`. The SessionStart rule and edit prompts show the configured `git worktree add` command; with no config, the output is unchanged.
+- **worktree-guard**: a Bash `git worktree add` whose path is outside the configured location asks in Claude Code and is denied in Codex. Codex loads its own `hooks/codex-hooks.json`; Claude Code's Bash handler runs only for `git` commands, through an `if` filter.
+
+### Tests
+- **worktree-guard**: location resolution, the Bash parser, and both agents' decisions are covered. Structure tests check that the Claude and Codex hook files stay in sync.
+
+### Chores
+- **worktree-guard**: plugin version `1.1.0` in both manifests and the Claude marketplace entry; Claude marketplace metadata `1.0.5`.
+
 ## v0.0.99 - 2026-10-31
 
 ### Features
