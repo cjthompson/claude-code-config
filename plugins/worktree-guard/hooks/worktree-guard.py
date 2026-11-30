@@ -78,6 +78,8 @@ SOURCE_LABELS = {
 }
 MISSING = object()
 SHELL_SEPARATORS = frozenset(("&&", "||", ";", ";;", "|", "|&", "&", "(", ")"))
+PUNCTUATION_CHARS = frozenset("();&|")
+PUNCTUATION_RE = re.compile(r"&&|\|\||;;|\|&|[;&|()]")
 SHELLS = frozenset(("bash", "sh", "zsh"))
 ENV_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 REDIRECTING_GIT_VARS = frozenset(("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"))
@@ -338,22 +340,31 @@ def _shell_script(tool_input):
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if isinstance(command, list) and all(isinstance(part, str) for part in command):
         if (len(command) == 3 and os.path.basename(command[0]) in SHELLS
-                and command[1] in ("-c", "-lc")):
+                and re.fullmatch(r"-[a-z]*c[a-z]*", command[1])):
             return command[2]
         return shlex.join(command)
     return command if isinstance(command, str) else None
 
 
+def _split_punctuation(tokens):
+    """shlex merges adjacent punctuation (`);` is one token); split it into separators."""
+    for token in tokens:
+        if token and set(token) <= PUNCTUATION_CHARS:
+            yield from PUNCTUATION_RE.findall(token)
+        else:
+            yield token
+
+
 def _segments(tokens):
-    """Split shell tokens into command words at separators."""
+    """Yield (words, ending separator) for each command, split at separators."""
     segment = []
     for token in tokens:
         if token in SHELL_SEPARATORS:
-            yield segment
+            yield segment, token
             segment = []
         else:
             segment.append(token)
-    yield segment
+    yield segment, None
 
 
 def _skip_assignments(words):
@@ -422,32 +433,34 @@ def worktree_adds(command, cwd):
     `where` is the directory git starts in, moved by literal `cd` commands. Anything
     that cannot be read statically is skipped (fail open)."""
     where = cwd
+    saved = []  # `where` before each open subshell "(", restored at its ")"
     for line in command.replace("\\\n", " ").splitlines():
         try:
             lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
             lexer.whitespace_split = True
-            tokens = list(lexer)
+            tokens = list(_split_punctuation(lexer))
         except ValueError:
             where = None  # unbalanced quoting: later directories are unknown too
             continue
-        for words in _segments(tokens):
+        for words, ended_by in _segments(tokens):
             start = _skip_assignments(words)
-            if start is None or start >= len(words):
-                continue
-            head = words[start]
-            if head == "cd":
-                where = _cd_target(where, words[start + 1:])
-            elif head in ("pushd", "popd"):
-                where = None
-            elif head == "git" and where is not None:
-                parsed = _parse_git_add(words[start:])
-                if parsed is None:
-                    continue
-                dirs, path = parsed
-                if path is None or any(c in path for c in "$`") or any(
-                        c in d for d in dirs for c in "$`"):
-                    continue
-                yield where, dirs, path
+            if start is not None and start < len(words):
+                head = words[start]
+                if head == "cd":
+                    where = _cd_target(where, words[start + 1:])
+                elif head in ("pushd", "popd"):
+                    where = None
+                elif head == "git" and where is not None:
+                    parsed = _parse_git_add(words[start:])
+                    if parsed is not None:
+                        dirs, path = parsed
+                        if path is not None and not any(c in path for c in "$`") and not any(
+                                c in d for d in dirs for c in "$`"):
+                            yield where, dirs, path
+            if ended_by == "(":
+                saved.append(where)
+            elif ended_by == ")" and saved:
+                where = saved.pop()
 
 
 def bash_reason(payload, env):

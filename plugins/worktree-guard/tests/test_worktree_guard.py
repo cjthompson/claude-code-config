@@ -329,6 +329,14 @@ class LocationTests(unittest.TestCase):
         self.assert_nudged(f"cd {self.wt} && git worktree add ../elsewhere/x")
         self.assert_silent(f"cd {self.main} && git worktree add .worktrees/ok")
 
+    def test_bash_separator_glued_to_subshell_is_checked(self):
+        self.assert_nudged("(true); git worktree add ../bad")
+        self.assert_nudged("git status;(git worktree add ../bad)")
+
+    def test_bash_subshell_cd_does_not_leak(self):
+        self.assert_nudged(f"(cd {self.wt} && true); git worktree add ../elsewhere/x")
+        self.assert_silent(f"(cd {self.wt} && true) && git worktree add .worktrees/ok")
+
     def test_bash_cd_to_variable_fails_open(self):
         self.assert_silent("cd $HOME && git worktree add ../bad")
 
@@ -414,6 +422,11 @@ class LocationTests(unittest.TestCase):
 
     def test_codex_argv_command_is_checked(self):
         argv = ["bash", "-lc", "git worktree add ../elsewhere/x"]
+        data = self.bash_check(argv, codex=True)
+        self.assertEqual(data["permissionDecision"], "deny")
+
+    def test_codex_argv_combined_login_interactive_flags_are_checked(self):
+        argv = ["zsh", "-lic", "git worktree add ../elsewhere/x"]
         data = self.bash_check(argv, codex=True)
         self.assertEqual(data["permissionDecision"], "deny")
 
