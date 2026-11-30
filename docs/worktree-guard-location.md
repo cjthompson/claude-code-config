@@ -65,10 +65,14 @@ Command shown when configured: `git worktree add -b <branch> <path>`. For an exi
 ### Bash check (`worktree-guard.py`, `bash_reason`)
 
 - Return immediately when `WORKTREE_GUARD_DISABLE=1`, or when the command does not contain `worktree`.
-- Accept `tool_input.command` as a string, or as an argv list (a `bash -c`/`-lc` script is unwrapped).
+- Accept `tool_input.command` as a string, or as an argv list. An argv list whose shell takes a `-…c…` script (any flag order, `-o value` and long options skipped) is checked as that script; other argv lists are joined and checked as text.
 - Join backslash-newline continuations and split lines.
+- Mask quoted and escaped punctuation with private-use characters before `shlex`, so only unquoted operators split segments. A line that already contains a private-use character is skipped. Unquoted backticks and `<(`/`>(` become subshell parens.
 - Tokenize with `shlex` (`punctuation_chars`) and split segments on shell separators.
 - Track directory changes from literal `cd`. Unknown `cd`, `pushd` and `popd` make later directories unknown, and those commands are skipped.
+- A `( )` subshell, a `<( )` process substitution, and a backtick substitution restore the directory when they close. A `case` pattern's `)` does not close a subshell.
+- A `shell -…c… script` segment is checked recursively from the current directory, up to three levels deep. A `cd` in the script does not affect the caller.
+- Double-quoted `$(...)` and backticks are not checked.
 - Parse `git` global options: `-C` moves the directory; `-c`, `--namespace` and `--config-env` take a value; `--git-dir` and `--work-tree` cause a skip.
 - Parse `worktree add`: `-b`, `-B`, `--orphan` and `--reason` take a value. Joined forms and `--` are handled. The first positional is the path.
 - Skip when the path contains `$` or a backtick, when a `GIT_DIR`-style assignment is present, on parse errors, and outside git repositories.

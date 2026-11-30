@@ -37,8 +37,9 @@ Bypass: in Claude Code, approve the `ask` prompt. For a whole session (the only
 bypass in Codex), launch the agent with WORKTREE_GUARD_DISABLE=1. Hooks inherit
 the launch-time environment, so a later shell export has no effect.
 
-Bash checks cover direct git commands only. `bash -c` inside a string, `eval`,
-shell variables, and `cd` to a non-literal directory are not checked.
+Bash checks cover direct git commands, including those in subshells, process
+substitutions, backtick substitutions, and `bash -c` scripts. `eval`, shell variables,
+double-quoted substitutions, and `cd` to a non-literal directory are not checked.
 
 Fail-open: any unexpected error exits 0 with no output, so a bug here can
 never block an edit.
@@ -82,6 +83,15 @@ PUNCTUATION_CHARS = frozenset("();&|")
 PUNCTUATION_RE = re.compile(r"&&|\|\||;;|\|&|[;&|()]")
 SHELLS = frozenset(("bash", "sh", "zsh"))
 ENV_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# Quoted or escaped punctuation is swapped for private-use characters before shlex, so
+# shlex never reads it as an operator. The swap is undone on each word.
+MASK_CHARS = "();&|`<>"
+MASK = {char: chr(0xE000 + index) for index, char in enumerate(MASK_CHARS)}
+UNMASK = {mask: char for char, mask in MASK.items()}
+MASK_RE = re.compile("[-]")
+SHELL_VALUE_OPTIONS = frozenset(("-o", "+o", "--rcfile", "--init-file"))
+SCRIPT_FLAG_RE = re.compile(r"-[A-Za-z]*c[A-Za-z]*")
+MAX_NESTED_SHELLS = 3
 REDIRECTING_GIT_VARS = frozenset(("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"))
 # Git global options before `worktree`. -C is handled separately because it moves the directory.
 GIT_VALUE_OPTIONS = frozenset(("-c", "--namespace", "--config-env"))
@@ -339,11 +349,63 @@ def _shell_script(tool_input):
     """Command text of a Bash call. Codex may send an argv list instead of a string."""
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if isinstance(command, list) and all(isinstance(part, str) for part in command):
-        if (len(command) == 3 and os.path.basename(command[0]) in SHELLS
-                and re.fullmatch(r"-[a-z]*c[a-z]*", command[1])):
-            return command[2]
-        return shlex.join(command)
+        script = _script_argument(command)
+        return script if script is not None else shlex.join(command)
     return command if isinstance(command, str) else None
+
+
+def _script_argument(words):
+    """Script of `shell [options] -…c… script`, where words[0] is the shell. None otherwise."""
+    if not words or os.path.basename(words[0]) not in SHELLS:
+        return None
+    index = 1
+    while index < len(words) and words[index].startswith(("-", "+")):
+        word = words[index]
+        if SCRIPT_FLAG_RE.fullmatch(word):
+            return words[index + 1] if index + 1 < len(words) else None
+        index += 2 if word in SHELL_VALUE_OPTIONS else 1
+    return None
+
+
+def _mask_line(line):
+    """`line` with quoted or escaped punctuation masked, and unquoted backticks and `<(`/`>(`
+    turned into subshell parens. None when the line already holds a mask character."""
+    if MASK_RE.search(line):
+        return None
+    out = []
+    quote = None  # "'" or '"' while inside quotes
+    backtick_open = False
+    index = 0
+    while index < len(line):
+        char = line[index]
+        nxt = line[index + 1] if index + 1 < len(line) else ""
+        if char == "\\" and nxt and quote != "'":
+            out.append("\\" + MASK.get(nxt, nxt))
+            index += 2
+            continue
+        if quote is not None:
+            if char == quote:
+                quote = None
+                out.append(char)
+            else:
+                out.append(MASK.get(char, char))
+        elif char in "'\"":
+            quote = char
+            out.append(char)
+        elif char == "`":
+            out.append(" ) " if backtick_open else " ( ")
+            backtick_open = not backtick_open
+        elif char in "<>" and nxt == "(":
+            out.append(" ( ")
+            index += 1
+        else:
+            out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def _unmask(word):
+    return "".join(UNMASK.get(char, char) for char in word)
 
 
 def _split_punctuation(tokens):
@@ -428,24 +490,36 @@ def _parse_git_add(words):
     return None
 
 
-def worktree_adds(command, cwd):
+def worktree_adds(command, cwd, depth=0):
     """Yield (where, dirs, path) for each direct `git [-C dir] worktree add <path>`.
-    `where` is the directory git starts in, moved by literal `cd` commands. Anything
-    that cannot be read statically is skipped (fail open)."""
+    `where` is the directory git starts in, moved by literal `cd` commands. A `( )` or
+    `<( )` subshell, a backtick substitution, and a nested `bash -c` script restore the
+    directory when they end; `case` patterns do not. Anything that cannot be read
+    statically is skipped (fail open)."""
     where = cwd
-    saved = []  # `where` before each open subshell "(", restored at its ")"
+    stack = []  # (where, open `case` count) before each "(", restored at its matching ")"
+    cases = 0
     for line in command.replace("\\\n", " ").splitlines():
+        masked = _mask_line(line)
+        if masked is None:
+            where = None
+            continue
         try:
-            lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+            lexer = shlex.shlex(masked, posix=True, punctuation_chars=True)
             lexer.whitespace_split = True
             tokens = list(_split_punctuation(lexer))
         except ValueError:
             where = None  # unbalanced quoting: later directories are unknown too
             continue
-        for words, ended_by in _segments(tokens):
+        for raw, ended_by in _segments(tokens):
+            words = [_unmask(word) for word in raw]
             start = _skip_assignments(words)
             if start is not None and start < len(words):
                 head = words[start]
+                if head == "case":
+                    cases += 1
+                elif head == "esac":
+                    cases = max(0, cases - 1)
                 if head == "cd":
                     where = _cd_target(where, words[start + 1:])
                 elif head in ("pushd", "popd"):
@@ -457,10 +531,14 @@ def worktree_adds(command, cwd):
                         if path is not None and not any(c in path for c in "$`") and not any(
                                 c in d for d in dirs for c in "$`"):
                             yield where, dirs, path
+                elif depth < MAX_NESTED_SHELLS:
+                    script = _script_argument(words[start:])
+                    if script is not None:
+                        yield from worktree_adds(script, where, depth + 1)
             if ended_by == "(":
-                saved.append(where)
-            elif ended_by == ")" and saved:
-                where = saved.pop()
+                stack.append((where, cases))
+            elif ended_by == ")" and stack and stack[-1][1] == cases:
+                where = stack.pop()[0]
 
 
 def bash_reason(payload, env):

@@ -202,6 +202,12 @@ class LocationTests(unittest.TestCase):
     def assert_silent(self, command, **kwargs):
         self.assertIsNone(self.bash_check(command, **kwargs), command)
 
+    def plain_dir(self):
+        """A directory outside any repository, to start Bash checks from."""
+        path = os.path.join(self.base, "plain")
+        os.makedirs(path, exist_ok=True)
+        return path
+
     # --- session start and location resolution -------------------------------
 
     def test_default_rule_is_unchanged_without_config(self):
@@ -413,6 +419,43 @@ class LocationTests(unittest.TestCase):
         self.assert_silent("GIT_DIR=/x git worktree add ../bad")
         self.assert_silent("git --git-dir=/x worktree add ../bad")
 
+    def test_bash_subshell_case_pattern_keeps_the_directory(self):
+        self.assert_nudged(f"(cd {self.wt}; case a in a) true;; esac; git worktree add ../elsewhere/x)",
+                           cwd=self.plain_dir())
+
+    def test_bash_subshell_quoted_paren_keeps_the_directory(self):
+        self.assert_nudged(f'(cd {self.wt}; echo ")"; git worktree add ../elsewhere/x)',
+                           cwd=self.plain_dir())
+
+    def test_bash_process_substitution_opens_a_subshell(self):
+        self.assert_nudged(f"(cd {self.wt}; cat <(true); git worktree add ../elsewhere/x)",
+                           cwd=self.plain_dir())
+        self.assert_silent(f"cat <(cd {self.wt}; true); git worktree add .worktrees/ok")
+
+    def test_bash_case_body_cd_persists(self):
+        self.assert_nudged(f"case a in a) cd {self.wt};; esac; git worktree add ../elsewhere/x")
+
+    def test_bash_backtick_substitution_is_checked(self):
+        self.assert_nudged("echo `git worktree add ../elsewhere/x`")
+
+    def test_bash_single_quoted_backticks_are_literal(self):
+        self.assert_silent("echo '`git worktree add ../elsewhere/x`'")
+
+    def test_bash_dash_c_string_is_checked(self):
+        self.assert_nudged("bash -c 'git worktree add ../elsewhere/x'")
+
+    def test_bash_dash_c_after_other_options_is_checked(self):
+        self.assert_nudged("bash --noprofile -o pipefail -lc 'git worktree add ../elsewhere/x'")
+
+    def test_bash_dash_c_script_is_checked_from_the_callers_directory(self):
+        self.assert_nudged(f"cd {self.wt} && bash -c 'git worktree add ../elsewhere/x'")
+
+    def test_bash_dash_c_script_cd_does_not_leak(self):
+        self.assert_silent(f"bash -c 'cd {self.wt}'; git worktree add .worktrees/ok")
+
+    def test_bash_shell_text_inside_echo_is_silent(self):
+        self.assert_silent("echo \"bash -c 'git worktree add ../elsewhere/x'\"")
+
     # --- Bash nudge: Codex payloads ------------------------------------------
 
     def test_codex_bash_wrong_location_denies(self):
@@ -432,6 +475,14 @@ class LocationTests(unittest.TestCase):
 
     def test_codex_argv_correct_location_is_silent(self):
         self.assertIsNone(self.bash_check(["bash", "-lc", "git worktree add .worktrees/ok"], codex=True))
+
+    def test_codex_argv_nested_shell_with_options_is_checked(self):
+        argv = ["bash", "--noprofile", "-lc", "git worktree add ../elsewhere/x"]
+        self.assertEqual(self.bash_check(argv, codex=True)["permissionDecision"], "deny")
+
+    def test_codex_argv_multiline_script_checks_every_line(self):
+        argv = ["bash", "-c", "git worktree add .worktrees/ok\ngit worktree add ../elsewhere/x"]
+        self.assertEqual(self.bash_check(argv, codex=True)["permissionDecision"], "deny")
 
 
 if __name__ == "__main__":
