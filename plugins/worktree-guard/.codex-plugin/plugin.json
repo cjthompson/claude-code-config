@@ -1,7 +1,7 @@
 {
   "name": "worktree-guard",
   "description": "Hooks that keep edits out of a repository's main checkout (blocks apply_patch edits there), keep Bash git worktree add inside a configured location, and tell the agent at session start to work in a git worktree.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": {
     "name": "cjthompson"
   },

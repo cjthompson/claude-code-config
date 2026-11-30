@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.0.101 - 2026-11-30
+
+### Fixes
+- **worktree-guard**: the Bash check handles subshells, backticks, and nested shell scripts. Quoted parens and `case` patterns no longer change the directory it resolves against. `<( )` opens a subshell, and `bash [options] -c script` is checked up to three levels deep. Glued separators such as `);` and combined shell flags such as `zsh -lic` are checked. Double-quoted `$(...)` and backticks remain unchecked.
+
+### Tests
+- **worktree-guard**: 13 new cases for subshells, backticks, nested shells, and Codex argv scripts (77 total).
+
+### Chores
+- **worktree-guard**: plugin version `1.1.1` in both manifests and the Claude marketplace entry; Claude marketplace metadata `1.0.6`.
+
 ## v0.0.100 - 2026-11-26
 
 ### Features
