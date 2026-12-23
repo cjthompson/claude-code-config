@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.0.102 - 2026-12-23
+
+### Changes
+- **project-tasks**: tier table moves to Opus 5.6 and Sonnet 5.6. The Codex Astra reference is now `gpt-6.3-astra`, named-only and Codex-only because of cost. Other tiers are unchanged.
+
+### Chores
+- **project-tasks**: plugin version `2.5.1` in the Claude, Codex, and Cursor manifests and both marketplace entries; Claude marketplace metadata `1.0.7`, Cursor marketplace metadata `0.0.93`.
+
 ## v0.0.101 - 2026-11-30
 
 ### Fixes
