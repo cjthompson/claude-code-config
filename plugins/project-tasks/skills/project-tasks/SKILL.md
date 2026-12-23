@@ -74,8 +74,8 @@ recommend a higher one. Resolve each tier to a model and reasoning level with th
 | Tier | Claude host | Codex host |
 |---|---|---|
 | Fast | Haiku @ xhigh | gpt-6-luna @ xhigh |
-| Strong | Sonnet 5.5 @ high | gpt-6.1-terra @ high |
-| Top | Opus 5.5 @ high | gpt-6.2-sol @ high |
+| Strong | Sonnet 5.6 @ high | gpt-6.1-terra @ high |
+| Top | Opus 5.6 @ high | gpt-6.2-sol @ high |
 
 Use the column for the host running the lead agent. Pass the resolved model and
 reasoning level as dispatch parameters, alongside any `lean-agents` profile
@@ -85,8 +85,9 @@ only model-family aliases, pass the family alias (`haiku`, `sonnet`, `opus`).
 A model the user explicitly names for the Planning Scout, the Execution Agent,
 or the Verifier takes priority over this table; keep the reasoning level the
 table gives for that role's tier (for the Verifier, the tier the user picked)
-unless the user also states one. This is the only exception: `gpt-6.2-astra` and
-`fable` are never used unless the user names them this way. Otherwise use only
+unless the user also states one. This is the only exception: `gpt-6.3-astra` and
+`fable` are never used unless the user names them this way. `gpt-6.3-astra` is
+Codex-only and kept out of the tier table for cost. Otherwise use only
 the models in this table; never substitute a different model because it looks
 more capable. If a listed model is not in the host's roster, do not
 dispatch with another model: tell the user and ask how to proceed. Omit only a
